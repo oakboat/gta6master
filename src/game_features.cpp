@@ -41,6 +41,10 @@ constexpr std::uint64_t kGetEntityHealth = 0x158C3F087DC97878;
 constexpr std::uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9;
 constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
 constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
+constexpr std::uint64_t kGetVehicleEquipment = 0x5F92584040AFFA8B;
+constexpr std::uint64_t kRemoveVehicleModItem = 0xBAF45734DD937C4E;
+constexpr std::uint32_t kTrackerCategory = 0x8C570222;
+constexpr auto kInvalidEquipment = std::numeric_limits<std::uint32_t>::max();
 constexpr std::uint64_t kRefillAmmoInCurrentPedWeapon = 0x543FAA0BF5D54848;
 constexpr std::uint64_t kIsWeaponValid = 0xA30CCB4C6C838EE9;
 constexpr std::uint64_t kHasPedGotWeapon = 0x770BD74372134FD0;
@@ -128,6 +132,14 @@ struct WeaponAcquisition {
 std::optional<WeaponAcquisition> g_weapon_acquisition;
 std::atomic<bool> g_weapon_acquisition_pending{};
 
+struct TrackerRemoval {
+    native_invoker::Entity vehicle;
+    ULONGLONG submitted_at;
+};
+
+std::optional<TrackerRemoval> g_tracker_removal;
+std::atomic<bool> g_tracker_removal_pending{};
+
 bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
     return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
         return native_invoker::find_handler(hash) != nullptr;
@@ -208,6 +220,24 @@ void tick_weapon_acquisition() {
     report_status(result);
     g_weapon_acquisition.reset();
     g_weapon_acquisition_pending.store(false, std::memory_order_release);
+}
+
+void tick_tracker_removal() {
+    if (!g_tracker_removal) return;
+    const auto [vehicle, submitted_at] = *g_tracker_removal;
+    const auto elapsed = GetTickCount64() - submitted_at;
+    if (elapsed < 100) return;
+
+    auto result = Text::TrackerRemovalUnconfirmed;
+    if (handlers_available({kDoesEntityExist, kGetVehicleEquipment}) &&
+        native_invoker::invoke<bool>(kDoesEntityExist, vehicle)) {
+        const auto item = native_invoker::invoke<std::uint32_t>(kGetVehicleEquipment, vehicle, kTrackerCategory);
+        if (item == 0) result = Text::TrackerRemoved;
+        else if (item != kInvalidEquipment && elapsed < 2000) return;
+    }
+    g_tracker_removal.reset();
+    g_tracker_removal_pending.store(false, std::memory_order_release);
+    report_status(result);
 }
 
 bool read_original_ammo(native_invoker::Ped ped, bool& enabled, std::optional<bool>& weapon_enabled) noexcept {
@@ -434,6 +464,7 @@ void tick() {
     player_progress::tick();
     trainer_features::tick();
     tick_weapon_acquisition();
+    tick_tracker_removal();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
     const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -473,6 +504,8 @@ bool shutdown() {
         player_progress::shutdown();
         g_weapon_acquisition.reset();
         g_weapon_acquisition_pending.store(false, std::memory_order_release);
+        g_tracker_removal.reset();
+        g_tracker_removal_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
@@ -512,6 +545,29 @@ bool upright_current_vehicle() {
         rotation.y = 0;
         native_invoker::invoke<void>(kSetEntityRotation, vehicle, rotation, std::int32_t{2}, true);
         return Text::VehicleActionSent;
+    });
+}
+
+bool vehicle_tracker_removal_available() noexcept {
+    return !g_tracker_removal_pending.load(std::memory_order_acquire) &&
+        handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kDoesEntityExist,
+            kGetVehicleEquipment, kRemoveVehicleModItem});
+}
+
+bool remove_current_vehicle_tracker() {
+    if (!vehicle_tracker_removal_available()) return false;
+    return queue_vehicle_action(Text::ActionQueued, [](auto vehicle) {
+        if (g_stopping || !vehicle_tracker_removal_available()) return Text::ActionFailed;
+        if (!native_invoker::invoke<bool>(kDoesEntityExist, vehicle)) return Text::VehicleRequired;
+
+        const auto item = native_invoker::invoke<std::uint32_t>(kGetVehicleEquipment, vehicle, kTrackerCategory);
+        if (item == kInvalidEquipment) return Text::ActionFailed;
+        if (item == 0) return Text::VehicleHasNoTracker;
+
+        native_invoker::invoke<void>(kRemoveVehicleModItem, vehicle, item);
+        g_tracker_removal = TrackerRemoval{vehicle, GetTickCount64()};
+        g_tracker_removal_pending.store(true, std::memory_order_release);
+        return Text::TrackerRemovalPending;
     });
 }
 

@@ -24,6 +24,8 @@ bool shutdown();
 bool set_vehicle_engine(bool enabled);
 bool clean_current_vehicle();
 bool upright_current_vehicle();
+[[nodiscard]] bool vehicle_tracker_removal_available() noexcept;
+bool remove_current_vehicle_tracker();
 [[nodiscard]] bool location_controls_available() noexcept;
 bool save_current_location(std::string name);
 bool remove_saved_location(std::string name);

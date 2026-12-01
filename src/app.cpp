@@ -600,6 +600,9 @@ private:
                 if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
                 if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
                 ImGui::EndDisabled();
+                ImGui::BeginDisabled(!game_features::vehicle_tracker_removal_available());
+                if (ImGui::Button(text(Text::RemoveVehicleTracker))) game_features::remove_current_vehicle_tracker();
+                ImGui::EndDisabled();
                 ImGui::BeginDisabled(!trainer_features::fuel_available());
                 if (ImGui::Button(text(Text::RefillFuel))) trainer_features::refill_fuel();
                 ImGui::EndDisabled();
