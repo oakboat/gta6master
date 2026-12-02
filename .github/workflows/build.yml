@@ -1,8 +1,9 @@
 name: Windows build
+# Builds the contribution branch and publishes a downloadable preview artifact.
 
 on:
   push:
-    branches: [main]
+    branches: [main, preview3-contribution]
   pull_request:
     branches: [main]
   workflow_dispatch:

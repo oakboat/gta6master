@@ -12,10 +12,12 @@ struct Message {
     const char* chinese;
     const wchar_t* english_wide;
     const wchar_t* chinese_wide;
+    const char* spanish;
+    const wchar_t* spanish_wide;
 };
 
 constexpr Message messages[] = {
-#define MESSAGE(key, en, zh) {en, zh, L##en, L##zh},
+#define MESSAGE(key, en, zh, es) {en, zh, L##en, L##zh, es, L##es},
 #include "translations.inc"
 #undef MESSAGE
 };
@@ -27,11 +29,13 @@ constexpr wchar_t language_value[] = L"Language";
 
 const char* utf8(Language language, Text key) noexcept {
     const auto& message = messages[static_cast<unsigned>(key)];
+    if (language == Language::Spanish) return message.spanish;
     return language == Language::SimplifiedChinese ? message.chinese : message.english;
 }
 
 const wchar_t* wide(Language language, Text key) noexcept {
     const auto& message = messages[static_cast<unsigned>(key)];
+    if (language == Language::Spanish) return message.spanish_wide;
     return language == Language::SimplifiedChinese ? message.chinese_wide : message.english_wide;
 }
 
@@ -43,6 +47,7 @@ Preference load_preference() noexcept {
         const std::wstring_view tag(value);
         if (tag == L"en") return Preference::English;
         if (tag == L"zh-CN") return Preference::SimplifiedChinese;
+        if (tag == L"es-ES") return Preference::Spanish;
     }
     return Preference::System;
 }
@@ -51,6 +56,7 @@ bool save_preference(Preference preference) noexcept {
     std::wstring_view tag = L"system";
     if (preference == Preference::English) tag = L"en";
     if (preference == Preference::SimplifiedChinese) tag = L"zh-CN";
+    if (preference == Preference::Spanish) tag = L"es-ES";
     const auto size = static_cast<DWORD>((tag.size() + 1) * sizeof(wchar_t));
     return RegSetKeyValueW(HKEY_CURRENT_USER, settings_key, language_value, REG_SZ,
         tag.data(), size) == ERROR_SUCCESS;
@@ -59,8 +65,10 @@ bool save_preference(Preference preference) noexcept {
 Language resolve(Preference preference) noexcept {
     if (preference == Preference::English) return Language::English;
     if (preference == Preference::SimplifiedChinese) return Language::SimplifiedChinese;
+    if (preference == Preference::Spanish) return Language::Spanish;
 
     const LANGID system = GetUserDefaultUILanguage();
+    if (PRIMARYLANGID(system) == LANG_SPANISH) return Language::Spanish;
     if (PRIMARYLANGID(system) == LANG_CHINESE &&
         (SUBLANGID(system) == SUBLANG_CHINESE_SIMPLIFIED ||
          SUBLANGID(system) == SUBLANG_CHINESE_SINGAPORE)) {

@@ -31,6 +31,28 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using i18n::Text;
 
+struct SavedModels {
+    static constexpr wchar_t key[] = L"Software\\GTAVIMasterES\\Modelos";
+    std::vector<std::size_t> models;
+    bool error{};
+    static std::wstring name(std::size_t i) {
+        std::string id(vehicle_spawn::preset_internal_name(i));
+        return {id.begin(), id.end()};
+    }
+    SavedModels() {
+        for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i) {
+            DWORD value{}, size = sizeof(value);
+            auto status = RegGetValueW(HKEY_CURRENT_USER, key, name(i).c_str(), RRF_RT_REG_DWORD, nullptr, &value, &size);
+            if (status == ERROR_SUCCESS && value == 1) models.push_back(i);
+            else if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND && status != ERROR_SUCCESS) error = true;
+        }
+    }
+    void save(std::size_t i) {
+        DWORD value = 1;
+        error = RegSetKeyValueW(HKEY_CURRENT_USER, key, name(i).c_str(), REG_DWORD, &value, sizeof(value)) != ERROR_SUCCESS;
+        if (!error) models.push_back(i);
+    }
+};
 struct WeaponPreset {
     std::uint32_t key;
     const char* name;
@@ -41,12 +63,12 @@ constexpr WeaponPreset weapon_presets[]{
 #include "weapon_catalog.inc"
 };
 
-constexpr const char* weapon_categories[][2]{
-    {"Pistols", "手枪"}, {"Revolvers", "左轮手枪"}, {"Submachine Guns", "冲锋枪"},
-    {"Shotguns", "霰弹枪"}, {"Assault Rifles", "突击步枪"}, {"Tactical Rifles", "战术步枪"},
-    {"Sniper Rifles", "狙击步枪"}, {"Machine Guns", "机枪"}, {"Launchers", "发射器"},
-    {"Explosives", "爆炸物"}, {"Special", "特殊武器"}, {"Melee", "近战武器"},
-    {"Sports", "运动装备"}, {"Equipment", "装备"},
+constexpr const char* weapon_categories[][3]{
+    {"Pistols", "手枪", "Pistolas"}, {"Revolvers", "左轮手枪", "Revólveres"}, {"Submachine Guns", "冲锋枪", "Subfusiles"},
+    {"Shotguns", "霰弹枪", "Escopetas"}, {"Assault Rifles", "突击步枪", "Fusiles de asalto"}, {"Tactical Rifles", "战术步枪", "Fusiles tácticos"},
+    {"Sniper Rifles", "狙击步枪", "Fusiles de francotirador"}, {"Machine Guns", "机枪", "Ametralladoras"}, {"Launchers", "发射器", "Lanzadores"},
+    {"Explosives", "爆炸物", "Explosivos"}, {"Special", "特殊武器", "Especiales"}, {"Melee", "近战武器", "Cuerpo a cuerpo"},
+    {"Sports", "运动装备", "Deportes"}, {"Equipment", "装备", "Equipamiento"},
 };
 
 std::string utf8(const std::wstring& text) {
@@ -172,7 +194,7 @@ public:
             }
         }
         if (!chinese_font_available_) {
-            gta6master_log::write("No Chinese menu font was found. ImGui will use its default font and English labels.");
+            gta6master_log::write("No Chinese menu font was found. ImGui will use its default font (Chinese falls back to English).");
         }
         refresh_language();
         ImGui::StyleColorsDark();
@@ -240,7 +262,8 @@ public:
 
 private:
     void refresh_language() {
-        if (chinese_font_available_) language_ = i18n::resolve(i18n::load_preference());
+        language_ = i18n::resolve(i18n::load_preference());
+        if (!chinese_font_available_ && language_ == i18n::Language::SimplifiedChinese) language_ = i18n::Language::English;
     }
 
     HRESULT create_device(D3D_DRIVER_TYPE driver, const DXGI_SWAP_CHAIN_DESC& desc) {
@@ -277,7 +300,7 @@ private:
 
     void draw_weapon_acquisition() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
-        const auto language_column = language_ == i18n::Language::English ? 0 : 1;
+        const auto language_column = language_ == i18n::Language::Spanish ? 2 : language_ == i18n::Language::SimplifiedChinese ? 1 : 0;
         const char* all_categories = text(Text::SpawnAllCategories);
         if (ImGui::BeginCombo(text(Text::WeaponCategory),
                 weapon_category_ < 0 ? all_categories : weapon_categories[weapon_category_][language_column])) {
@@ -582,9 +605,29 @@ private:
                     ImGui::EndCombo();
                 }
                 ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
+                static SavedModels saved;
+                ImGui::SeparatorText("Mis modelos");
+                ImGui::BeginDisabled(!spawn_preset_ || std::find(saved.models.begin(), saved.models.end(), spawn_preset_) != saved.models.end());
+                if (ImGui::Button("Guardar modelo seleccionado")) saved.save(spawn_preset_);
+                ImGui::EndDisabled();
+                if (saved.error) ImGui::TextDisabled("Error al acceder a los modelos guardados.");
+                if (ImGui::BeginCombo("Recuperar modelo", "Seleccionar modelo guardado")) {
+                    for (auto index : saved.models) {
+                        ImGui::PushID(static_cast<int>(index));
+                        if (ImGui::Selectable(vehicle_spawn::preset_name(index, language_), spawn_preset_ == index)) spawn_preset_ = index;
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                if (auto status = vehicle_spawn::tracker_status(language_))
+                    ImGui::TextWrapped(text(Text::TrackerLastSpawn), status);
+                bool vitello = std::string_view(vehicle_spawn::preset_internal_name(spawn_preset_)) == "vitello";
+                if (vitello) ImGui::Checkbox("Solicitar variante TUNER del Vitello (experimental)", &spawn_tuner_);
+                ImGui::Checkbox(text(Text::SpawnWithoutTracker), &spawn_without_tracker_);
                 ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
                 ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
-                if (ImGui::Button(text(Text::SpawnVehicle))) vehicle_spawn::spawn(spawn_preset_, spawn_distance_);
+                if (ImGui::Button(text(Text::SpawnVehicle)))
+                    vehicle_spawn::spawn(spawn_preset_, spawn_distance_, vitello && spawn_tuner_, spawn_without_tracker_);
                 ImGui::EndDisabled();
                 if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
                 ImGui::TextWrapped("%s", text(Text::SpawnHelp));
@@ -712,6 +755,8 @@ private:
     int criminal_record_[2]{};
     int relationship_points_{50};
     std::size_t spawn_preset_{};
+    bool spawn_tuner_{};
+    bool spawn_without_tracker_{true};
     int spawn_category_{-1};
     char spawn_search_[128]{};
     float spawn_distance_{10.0f};

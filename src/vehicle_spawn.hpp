@@ -14,7 +14,8 @@ std::size_t preset_category(std::size_t index) noexcept;
 bool preset_matches(std::size_t index, std::string_view search) noexcept;
 std::size_t category_count() noexcept;
 i18n::Text category_name(std::size_t category) noexcept;
-bool spawn(std::size_t preset, float distance);
+bool spawn(std::size_t preset, float distance, bool tuner = false, bool remove_tracker = true);
+const char* tracker_status(i18n::Language language) noexcept;
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

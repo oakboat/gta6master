@@ -29,6 +29,7 @@ constexpr int ID_QQ_GROUP = 106;
 constexpr int ID_LANGUAGE_SYSTEM = 107;
 constexpr int ID_LANGUAGE_ENGLISH = 108;
 constexpr int ID_LANGUAGE_CHINESE = 109;
+constexpr int ID_LANGUAGE_SPANISH = 110;
 constexpr UINT TIMER_REFRESH = 1;
 constexpr UINT WM_OPERATION_COMPLETE = WM_APP + 2;
 
@@ -291,8 +292,9 @@ void set_menu_label(HMENU menu, UINT item, bool by_position, Text key) {
 
 void update_language_menu() {
     const auto checked = preference == Preference::System ? ID_LANGUAGE_SYSTEM :
-        preference == Preference::English ? ID_LANGUAGE_ENGLISH : ID_LANGUAGE_CHINESE;
-    CheckMenuRadioItem(language_menu, ID_LANGUAGE_SYSTEM, ID_LANGUAGE_CHINESE, checked, MF_BYCOMMAND);
+        preference == Preference::English ? ID_LANGUAGE_ENGLISH :
+        preference == Preference::Spanish ? ID_LANGUAGE_SPANISH : ID_LANGUAGE_CHINESE;
+    CheckMenuRadioItem(language_menu, ID_LANGUAGE_SYSTEM, ID_LANGUAGE_SPANISH, checked, MF_BYCOMMAND);
     set_menu_label(GetMenu(main_window), 0, true, Text::LanguageMenu);
     set_menu_label(language_menu, ID_LANGUAGE_SYSTEM, false, Text::FollowSystem);
     DrawMenuBar(main_window);
@@ -421,6 +423,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                     case ID_LANGUAGE_SYSTEM: change_language(Preference::System); return 0;
                     case ID_LANGUAGE_ENGLISH: change_language(Preference::English); return 0;
                     case ID_LANGUAGE_CHINESE: change_language(Preference::SimplifiedChinese); return 0;
+                    case ID_LANGUAGE_SPANISH: change_language(Preference::Spanish); return 0;
                 }
             }
             return 0;
@@ -463,6 +466,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_SYSTEM, text(Text::FollowSystem)) ||
         !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_ENGLISH, text(Text::English)) ||
         !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_CHINESE, text(Text::SimplifiedChinese)) ||
+        !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_SPANISH, text(Text::Spanish)) ||
         !AppendMenuW(menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(language_menu), text(Text::LanguageMenu))) {
         if (language_menu) DestroyMenu(language_menu);
         if (menu_bar) DestroyMenu(menu_bar);

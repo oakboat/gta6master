@@ -2,11 +2,11 @@
 
 namespace i18n {
 
-enum class Preference { System, English, SimplifiedChinese };
-enum class Language { English, SimplifiedChinese };
+enum class Preference { System, English, SimplifiedChinese, Spanish };
+enum class Language { English, SimplifiedChinese, Spanish };
 
 enum class Text {
-#define MESSAGE(key, en, zh) key,
+#define MESSAGE(key, en, zh, es) key,
 #include "translations.inc"
 #undef MESSAGE
 };
