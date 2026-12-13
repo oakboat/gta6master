@@ -1302,7 +1302,8 @@ std::optional<std::size_t> vehicle_argument(ActionArgs& args) {
     if (lua_type(args.state(), index) == LUA_TSTRING && (name.empty() || same_name(name, "current"))) return 0;
     for (std::size_t i = 1; i < vehicle_spawn::preset_count() && !name.empty(); ++i) {
         if (same_name(vehicle_spawn::preset_internal_name(i), name) ||
-            same_name(vehicle_spawn::preset_name(i, i18n::Language::English), name)) return i;
+            same_name(vehicle_spawn::preset_name(i, i18n::Language::English), name) ||
+            same_name(vehicle_spawn::preset_name(i, i18n::Language::SimplifiedChinese), name)) return i;
     }
     args.fail("model must be a vehicle name from catalog(\"vehicles\"), or \"current\"");
     return std::nullopt;

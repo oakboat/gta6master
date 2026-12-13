@@ -2,6 +2,20 @@
 
 English | [简体中文](README.zh-CN.md)
 
+> ### This is the `glass-zh` fork
+>
+> Upstream: [oakboat/gta6master](https://github.com/oakboat/gta6master) @ `c003f0b`. Everything below is upstream documentation; this fork only adds an appearance layer and Chinese names.
+>
+> - **Frosted-glass UI** — rounded cards, wallpaper background, blur levels, accent colour, adjustable opacity; `F2` cycles themes inside the menu
+> - **329 vehicles with Simplified Chinese names** — Chinese UI shows 中文名, English UI falls back to English; search matches Chinese, English or the internal model key
+> - Feature logic untouched; `ctest` 5/5 passes on the same test suite as upstream
+>
+> Details: [docs/FORK.md](docs/FORK.md) · Chinese names: [载具中文名对照表.md](载具中文名对照表.md) · Build: [源码编译说明.md](源码编译说明.md)
+
+![Frosted-glass menu, ten tabs](docs/images/overview.jpg)
+
+![Vehicle list with Chinese names](docs/images/vehicles-zh.jpg)
+
 gta6master is an open-source GTA VI single-player trainer for Windows x64. The current Native runtime targets Scarlett `1.0.2.1` under VIctory. The loader attaches the accompanying `gta6master.dll` to the VIctory runner that owns the selected game window. The trainer draws its menu in a separate Win32/D3D11 window alongside VIctory's F1 and F3 panels.
 
 ## Running the trainer

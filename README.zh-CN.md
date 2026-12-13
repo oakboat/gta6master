@@ -2,6 +2,20 @@
 
 [English](README.md) | 简体中文
 
+> ### 这是 `glass-zh` 分支
+>
+> 上游：[oakboat/gta6master](https://github.com/oakboat/gta6master)，基线提交 `c003f0b`。下面保留上游原有文档，本分支只加了两样东西：
+>
+> - **毛玻璃界面**：圆角卡片、主题壁纸、4 档模糊、主题色、可调不透明度；菜单内按 `F2` 循环切主题
+> - **329 款载具中文名**：中文界面显示中文名，英文界面回落英文名；搜索同时支持中文名、英文名、内部模型名
+> - 功能逻辑零改动，`ctest` 5/5 与上游一致
+>
+> 详细说明：[docs/FORK.md](docs/FORK.md) · 对照表：[载具中文名对照表.md](载具中文名对照表.md) · 编译：[源码编译说明.md](源码编译说明.md)
+
+![毛玻璃菜单 十个页签](docs/images/overview.jpg)
+
+![载具下拉中文名](docs/images/vehicles-zh.jpg)
+
 GTA VI 单机修改器项目。
 
 gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.exe`，它会将同目录的 `gta6master.dll` 加载到可见游戏窗口所属的 VIctory runner。菜单由 DLL 内独立的 Win32/D3D11 窗口绘制，不修改 VIctory 源码，也不替换 VIctory 的 F1/F3 面板。

@@ -76,7 +76,7 @@ set_target_properties(gta6master_app PROPERTIES OUTPUT_NAME gta6master)
 target_link_libraries(gta6master_app PRIVATE comctl32 gta6master_i18n)
 add_executable(gta6master_cli src/loader.cpp)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
-add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
+add_library(gta6master_module SHARED src/app.cpp src/ui/ui_theme.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
     src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp src/trainer_features.cpp src/player_progress.cpp
     src/vehicle_spawn.cpp src/focus_lock.cpp src/fault_guard.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
@@ -87,7 +87,7 @@ add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game
     "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
 )
 set_target_properties(gta6master_module PROPERTIES OUTPUT_NAME gta6master)
-target_include_directories(gta6master_module PRIVATE "${imgui_SOURCE_DIR}")
+target_include_directories(gta6master_module PRIVATE "${imgui_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54 gta6master_i18n)
 add_dependencies(gta6master_app gta6master_module)
 add_dependencies(gta6master_cli gta6master_module)
@@ -109,6 +109,7 @@ install(FILES examples/quick_actions.lua DESTINATION examples)
 install(FILES examples/native_invoke.lua DESTINATION examples)
 install(FILES examples/position_probe.lua DESTINATION examples)
 install(FILES examples/trainer_options.lua DESTINATION examples)
+install(DIRECTORY themes/ DESTINATION themes)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
 install(FILES LICENSE-Lua-5.4.txt DESTINATION .)

@@ -9,6 +9,7 @@
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
 #include "focus_lock.hpp"
+#include "ui/ui_theme.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -20,6 +21,8 @@
 #include <thread>
 #if defined(GTA6MASTER_TESTING)
 #include <atomic>
+#include <cstdlib>
+#include <fstream>
 #endif
 
 #include <imgui.h>
@@ -110,6 +113,7 @@ public:
     explicit Menu(HINSTANCE instance) : instance_(instance) {}
     ~Menu() {
         trainer_features::set_menu_window(nullptr);
+        ui_theme::shutdown();
         if (dx11_ready_) ImGui_ImplDX11_Shutdown();
         if (win32_ready_) ImGui_ImplWin32_Shutdown();
         if (context_) ImGui::DestroyContext(context_);
@@ -129,10 +133,28 @@ public:
 
         dpi_scale_ = static_cast<float>(GetDpiForWindow(game)) / USER_DEFAULT_SCREEN_DPI;
         if (dpi_scale_ <= 0) dpi_scale_ = 1.0f;
-        width_ = std::min(static_cast<int>(840 * dpi_scale_),
+        width_ = std::min(static_cast<int>(900 * dpi_scale_),
             static_cast<int>(GetSystemMetrics(SM_CXSCREEN) * 0.72f));
-        height_ = std::min(static_cast<int>(780 * dpi_scale_),
+        height_ = std::min(static_cast<int>(820 * dpi_scale_),
             static_cast<int>(GetSystemMetrics(SM_CYSCREEN) * 0.84f));
+#if defined(GTA6MASTER_TESTING)
+        // 仅测试构建：允许用固定 DPI 生成 4K 预览图，跳过屏幕尺寸限制。
+        if (const char* preview_dpi = std::getenv("GTA6_PREVIEW_DPI")) {
+            const int forced = std::atoi(preview_dpi);
+            if (forced > 0) {
+                dpi_scale_ = static_cast<float>(forced);
+                width_ = static_cast<int>(900 * dpi_scale_);
+                height_ = static_cast<int>(820 * dpi_scale_);
+            }
+        }
+        // 仅测试构建：抓图时预先选中某个载具，便于核对中文名显示。
+        if (const char* preview_preset = std::getenv("GTA6_PREVIEW_PRESET")) {
+            const int forced = std::atoi(preview_preset);
+            if (forced > 0 && static_cast<std::size_t>(forced) < vehicle_spawn::preset_count()) {
+                spawn_preset_ = static_cast<std::size_t>(forced);
+            }
+        }
+#endif
         load_preferences();
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class,
             i18n::wide(language_, Text::AppTitle),
@@ -235,8 +257,15 @@ public:
         style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.42f, 0.83f, 0.86f, 1.0f);
         style.Colors[ImGuiCol_NavHighlight] = ImVec4(0.28f, 0.77f, 0.82f, 0.8f);
         style.ScaleAllSizes(dpi_scale_);
+        ui_theme::apply_style(style);
         win32_ready_ = ImGui_ImplWin32_Init(window_);
         dx11_ready_ = win32_ready_ && ImGui_ImplDX11_Init(device_.Get(), device_context_.Get());
+        if (dx11_ready_) {
+            ui_theme::initialize(device_.Get());
+            ui_theme::refresh_style();
+            gta6master_log::write("UI theme: glass appearance ready, " +
+                std::to_string(ui_theme::entries().size() - 1) + " background(s).");
+        }
         return dx11_ready_;
     }
 
@@ -245,6 +274,7 @@ public:
         bool previous_menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
         bool previous_escape = false;
         bool previous_waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
+        bool previous_theme_key = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
         while (true) {
             const bool visible = IsWindowVisible(window_) != FALSE;
             const auto timeout = visible ? 12u : 30u;
@@ -263,6 +293,13 @@ public:
             const bool menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
             const bool escape = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
             const bool waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
+            const bool theme_key = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
+            const bool theme_pressed = theme_key && !previous_theme_key;
+            previous_theme_key = theme_key;
+            if (theme_pressed && IsWindowVisible(window_) && foreground == window_) {
+                ui_theme::next();
+                ui_theme::refresh_style();
+            }
             const bool menu_pressed = (menu_primary && !previous_menu_primary) ||
                 (menu_secondary && !previous_menu_secondary);
             const bool escape_pressed = escape && !previous_escape;
@@ -1166,7 +1203,13 @@ private:
                 if (!matches(i)) continue;
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i)) spawn_preset_ = i;
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
+                if (ImGui::IsItemHovered()) {
+                    if (language_ == i18n::Language::SimplifiedChinese)
+                        ImGui::SetTooltip("%s · %s", vehicle_spawn::preset_name(i, i18n::Language::English),
+                            vehicle_spawn::preset_internal_name(i));
+                    else
+                        ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
+                }
                 if (spawn_preset_ == i) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
             }
@@ -1485,8 +1528,84 @@ private:
         lua_scripts::draw_manager_tab(language_);
     }
 
+    void draw_appearance_section() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        auto& settings = ui_theme::settings();
+        const auto theme_slider = [&](const char* label, float* value, float minimum, float maximum,
+                                      const char* format) {
+            const bool edited = ImGui::SliderFloat(label, value, minimum, maximum, format);
+            const bool released = ImGui::IsItemDeactivatedAfterEdit();
+            if (edited) ui_theme::commit(false);
+            if (released) ui_theme::commit(true);
+        };
+
+        ImGui::SeparatorText(text(Text::CardAppearance));
+        const auto& list = ui_theme::entries();
+        const int current = ui_theme::selected_index();
+        const std::string preview = current <= 0
+            ? std::string(text(Text::ThemeNone))
+            : list[static_cast<std::size_t>(current)].name;
+        ImGui::SetNextItemWidth(320.0f * dpi_scale_);
+        if (ImGui::BeginCombo("##background", preview.c_str())) {
+            for (int index = 0; index < static_cast<int>(list.size()); ++index) {
+                const std::string label = index == 0
+                    ? std::string(text(Text::ThemeNone))
+                    : list[static_cast<std::size_t>(index)].name;
+                const bool selected = index == current;
+                if (ImGui::Selectable(label.c_str(), selected) && !selected) {
+                    if (!ui_theme::select(index)) {
+                        gta6master_log::write("UI theme: could not load " + label);
+                    }
+                }
+                if (selected) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::ThemeRescan))) {
+            const int count = ui_theme::scan();
+            gta6master_log::write("UI theme: rescan found " + std::to_string(count) + " background(s).");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::ThemeOpenFolder))) ui_theme::open_folder();
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::ThemeReset))) {
+            ui_theme::reset();
+            ui_theme::select(0);
+            ui_theme::refresh_style();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled(text(Text::ThemeCount), static_cast<int>(list.size()) - 1);
+
+        theme_slider(text(Text::ThemeBackgroundOpacity), &settings.background, 0.0f, 100.0f, "%.0f%%");
+        theme_slider(text(Text::ThemeCardOpacity), &settings.card, 0.0f, 100.0f, "%.0f%%");
+        theme_slider(text(Text::ThemeWindowOpacity), &settings.window, 20.0f, 100.0f, "%.0f%%");
+        {
+            const bool edited = ImGui::SliderInt(text(Text::ThemeBlur), &settings.blur, 0, 3, "Lv %d");
+            const bool released = ImGui::IsItemDeactivatedAfterEdit();
+            if (edited) ui_theme::commit(false);
+            if (released) ui_theme::commit(true);
+        }
+        theme_slider(text(Text::ThemeRadius), &settings.radius, 4.0f, 24.0f, "%.0f px");
+        if (ImGui::ColorEdit3(text(Text::ThemeAccent), &settings.accent_r, ImGuiColorEditFlags_NoInputs)) {
+            ui_theme::commit(false);
+            ui_theme::refresh_style();
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) ui_theme::commit(true);
+        const char* fill_names[3] = { text(Text::FillCover), text(Text::FillContain), text(Text::FillStretch) };
+        if (ImGui::Combo(text(Text::ThemeFill), &settings.fill, fill_names, 3)) ui_theme::commit(true);
+        const char* tone_names[2] = { text(Text::ToneLight), text(Text::ToneDark) };
+        if (ImGui::Combo(text(Text::ThemeTone), &settings.tone, tone_names, 2)) {
+            ui_theme::commit(true);
+            ui_theme::refresh_style();
+        }
+        ImGui::TextWrapped("%s", text(Text::ThemeHint));
+    }
+
     void draw_settings_tab() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        draw_appearance_section();
+        ImGui::SeparatorText(text(Text::MenuHotkeyPrimary));
         const auto option_index = [](UINT key) {
             const auto found = std::find(std::begin(menu_hotkey_options), std::end(menu_hotkey_options), key);
             return found == std::end(menu_hotkey_options) ? 0 :
@@ -1525,6 +1644,80 @@ private:
         ImGui::TextWrapped("%s", text(Text::HotkeyHelp));
     }
 
+    #if defined(GTA6MASTER_TESTING)
+    bool capture_preview_frame() {
+        const char* path = std::getenv("GTA6_PREVIEW_CAPTURE");
+        if (!path || !*path) return false;
+        static int frame_count = 0;
+        if (++frame_count < 8) return false;
+
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = static_cast<UINT>(width_);
+        desc.Height = static_cast<UINT>(height_);
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> target_texture;
+        if (FAILED(device_->CreateTexture2D(&desc, nullptr, &target_texture))) return false;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        if (FAILED(device_->CreateTexture2D(&desc, nullptr, &staging))) return false;
+        ComPtr<ID3D11RenderTargetView> view;
+        if (FAILED(device_->CreateRenderTargetView(target_texture.Get(), nullptr, &view))) return false;
+        const float clear[4] = {0.055f, 0.062f, 0.078f, 1.0f};
+        device_context_->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
+        device_context_->ClearRenderTargetView(view.Get(), clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        device_context_->CopyResource(staging.Get(), target_texture.Get());
+        device_context_->Flush();
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(device_context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        const std::uint32_t image_size = static_cast<std::uint32_t>(width_) * static_cast<std::uint32_t>(height_) * 4;
+        const std::uint32_t file_size = 54 + image_size;
+        const std::uint32_t offset = 54;
+        const std::uint32_t header_size = 40;
+        const std::uint16_t planes = 1;
+        const std::uint16_t bits = 32;
+        const std::uint32_t compression = 0;
+        const std::uint32_t ppm = 2835;
+        const std::uint16_t type = 0x4D42;
+        const std::uint16_t reserved = 0;
+        file.write(reinterpret_cast<const char*>(&type), 2);
+        file.write(reinterpret_cast<const char*>(&file_size), 4);
+        file.write(reinterpret_cast<const char*>(&reserved), 2);
+        file.write(reinterpret_cast<const char*>(&reserved), 2);
+        file.write(reinterpret_cast<const char*>(&offset), 4);
+        file.write(reinterpret_cast<const char*>(&header_size), 4);
+        const std::int32_t signed_width = width_;
+        const std::int32_t signed_height = height_;
+        file.write(reinterpret_cast<const char*>(&signed_width), 4);
+        file.write(reinterpret_cast<const char*>(&signed_height), 4);
+        file.write(reinterpret_cast<const char*>(&planes), 2);
+        file.write(reinterpret_cast<const char*>(&bits), 2);
+        file.write(reinterpret_cast<const char*>(&compression), 4);
+        file.write(reinterpret_cast<const char*>(&image_size), 4);
+        file.write(reinterpret_cast<const char*>(&ppm), 4);
+        file.write(reinterpret_cast<const char*>(&ppm), 4);
+        const std::uint32_t colors = 0;
+        file.write(reinterpret_cast<const char*>(&colors), 4);
+        file.write(reinterpret_cast<const char*>(&colors), 4);
+        const auto row_bytes = static_cast<std::size_t>(width_) * 4;
+        const char* pixels = static_cast<const char*>(mapped.pData);
+        for (int y = height_ - 1; y >= 0 && file; --y) {
+            file.write(pixels + static_cast<std::size_t>(y) * mapped.RowPitch, row_bytes);
+        }
+        device_context_->Unmap(staging.Get(), 0);
+        return static_cast<bool>(file);
+    }
+#endif
+
     HRESULT draw() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
@@ -1559,11 +1752,34 @@ private:
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
         constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoSavedSettings;
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground;
+        const float rim = 5.0f * dpi_scale_;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+            ImVec2(rim + 20.0f * dpi_scale_, rim + 16.0f * dpi_scale_));
         ImGui::Begin("gta6master", nullptr, flags);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.43f, 0.85f, 0.87f, 1.0f));
+
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        const ImVec2 window_pos = ImGui::GetWindowPos();
+        const ImVec2 window_size = ImGui::GetWindowSize();
+        const float rounding = ui_theme::settings().radius * dpi_scale_;
+        const ImVec2 panel_min(window_pos.x + rim, window_pos.y + rim);
+        const ImVec2 panel_max(window_pos.x + window_size.x - rim, window_pos.y + window_size.y - rim);
+        draw_list->AddRectFilled(panel_min, panel_max,
+            ImGui::GetColorU32(ImVec4(0.05f, 0.06f, 0.09f, 0.55f)), rounding + 2.0f);
+        draw_list->AddRectFilled(panel_min, panel_max,
+            ImGui::GetColorU32(ui_theme::panel_color()), rounding);
+        ui_theme::draw_background(draw_list, panel_min, panel_max, rounding);
+        draw_list->AddRect(panel_min, panel_max, ImGui::GetColorU32(ui_theme::border_color()),
+            rounding, ImDrawFlags_RoundCornersAll, 1.0f);
+
+        ImGui::PushStyleColor(ImGuiCol_Text, ui_theme::accent());
         ImGui::TextUnformatted(text(Text::AppTitle));
         ImGui::PopStyleColor();
+        const std::string theme_name = ui_theme::settings().theme.empty()
+            ? std::string(text(Text::ThemeNone))
+            : ui_theme::settings().theme;
+        ImGui::SameLine();
+        ImGui::TextDisabled(text(Text::HeaderTheme), theme_name.c_str());
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x -
             ImGui::CalcTextSize(text(Text::MenuHotkeys)).x);
         ImGui::TextDisabled("%s", text(Text::MenuHotkeys));
@@ -1571,45 +1787,59 @@ private:
         const float footer_height = 38.0f * dpi_scale_;
         const float page_height = std::max(140.0f,
             ImGui::GetContentRegionAvail().y - footer_height - ImGui::GetStyle().ItemSpacing.y);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui_theme::card_color());
+        ImGui::PushStyleColor(ImGuiCol_Border, ui_theme::border_color());
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rounding * 0.85f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+            ImVec2(14.0f * dpi_scale_, 12.0f * dpi_scale_));
         ImGui::BeginChild("MenuPages", ImVec2(0.0f, page_height), ImGuiChildFlags_Borders);
+        const int preview_tab_index = [] {
+            const char* value = std::getenv("GTA6_PREVIEW_TAB");
+            return value ? std::atoi(value) : -1;
+        }();
+        int tab_index = 0;
+        const auto tab_flags = [&](int index) {
+            return preview_tab_index == index ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        };
         if (ImGui::BeginTabBar("Sections", ImGuiTabBarFlags_FittingPolicyScroll)) {
-            if (ImGui::BeginTabItem(text(Text::PlayerTab))) {
+            if (ImGui::BeginTabItem(text(Text::PlayerTab), nullptr, tab_flags(tab_index++))) {
                 draw_player_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::AttributesTab))) {
+            if (ImGui::BeginTabItem(text(Text::AttributesTab), nullptr, tab_flags(tab_index++))) {
                 draw_attributes_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
+            if (ImGui::BeginTabItem(text(Text::VehicleTab), nullptr, tab_flags(tab_index++))) {
                 draw_vehicle_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::WeaponsTab))) {
+            if (ImGui::BeginTabItem(text(Text::WeaponsTab), nullptr, tab_flags(tab_index++))) {
                 draw_weapons_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::MapTab))) {
+            if (ImGui::BeginTabItem(text(Text::MapTab), nullptr, tab_flags(tab_index++))) {
                 draw_map();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::WorldTab))) {
+            if (ImGui::BeginTabItem(text(Text::WorldTab), nullptr, tab_flags(tab_index++))) {
                 draw_world();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::SessionTab))) {
+            if (ImGui::BeginTabItem(text(Text::SessionTab), nullptr, tab_flags(tab_index++))) {
                 draw_session_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::LogsTab))) {
+            if (ImGui::BeginTabItem(text(Text::LogsTab), nullptr, tab_flags(tab_index++))) {
                 draw_logs_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::ScriptsTab))) {
+            if (ImGui::BeginTabItem(text(Text::ScriptsTab), nullptr, tab_flags(tab_index++))) {
                 draw_scripts_tab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(text(Text::SettingsTab))) {
+            if (ImGui::BeginTabItem(text(Text::SettingsTab), nullptr, tab_flags(tab_index++))) {
                 draw_settings_tab();
                 ImGui::EndTabItem();
             }
@@ -1617,14 +1847,26 @@ private:
             ImGui::EndTabBar();
         }
         ImGui::EndChild();
-        ImGui::Separator();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui_theme::card_color());
+        ImGui::PushStyleColor(ImGuiCol_Border, ui_theme::border_color());
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rounding * 0.6f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+            ImVec2(14.0f * dpi_scale_, 8.0f * dpi_scale_));
         ImGui::BeginChild("MenuStatus", ImVec2(0.0f, footer_height), ImGuiChildFlags_Borders);
         ImGui::TextWrapped("%s", text(game_features::status()));
         ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
         ImGui::End();
+        ImGui::PopStyleVar();
         ImGui::Render();
 
-        constexpr float background[] = {0.071f, 0.078f, 0.094f, 1.0f};
+#if defined(GTA6MASTER_TESTING)
+        if (capture_preview_frame()) return S_OK;
+#endif
+        constexpr float background[] = {0.055f, 0.062f, 0.078f, 1.0f};
         device_context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
         device_context_->ClearRenderTargetView(target_.Get(), background);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

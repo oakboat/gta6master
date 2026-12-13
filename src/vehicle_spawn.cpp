@@ -45,6 +45,7 @@ struct Preset {
     const char* internal_name;
     const char* display_name;
     std::size_t category;
+    const char* display_name_zh;
 };
 // Source: data/vehicles.tsv. PS5 categories are joined by full model key at import time.
 constexpr Preset presets[]{
@@ -794,7 +795,14 @@ std::size_t preset_count() {
 }
 const char* preset_name(std::size_t index, i18n::Language language) {
     if (index == 0) return i18n::utf8(language, Text::SpawnCurrentModelName);
-    if (index <= std::size(presets)) return presets[index - 1].display_name;
+    if (index <= std::size(presets)) {
+        const auto& preset = presets[index - 1];
+        if (language == i18n::Language::SimplifiedChinese && preset.display_name_zh &&
+            preset.display_name_zh[0] != '\0') {
+            return preset.display_name_zh;
+        }
+        return preset.display_name;
+    }
     std::lock_guard lock(runtime_presets_mutex);
     const auto dynamic_index = index - std::size(presets) - 1;
     return dynamic_index < runtime_presets.size() ? runtime_presets[dynamic_index].display_name.c_str() :
@@ -814,8 +822,9 @@ std::size_t preset_category(std::size_t index) noexcept {
 bool preset_matches(std::size_t index, std::string_view search) {
     if (index == 0) return false;
     if (index <= std::size(presets)) {
-        return search.empty() || contains(presets[index - 1].display_name, search) ||
-            contains(presets[index - 1].internal_name, search);
+        const auto& preset = presets[index - 1];
+        return search.empty() || contains(preset.display_name, search) ||
+            contains(preset.internal_name, search) || contains(preset.display_name_zh, search);
     }
     std::lock_guard lock(runtime_presets_mutex);
     const auto dynamic_index = index - std::size(presets) - 1;
